@@ -1,6 +1,6 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
+import jwt, { SignOptions } from "jsonwebtoken";
 import { query } from "../lib/db.js";
 
 const router = Router();
@@ -23,7 +23,8 @@ router.post("/register", async (req, res) => {
 router.post("/login", async (req, res) => {
   const { email, password } = req.body;
   const rows = await query<{ id: number; email: string; password_hash: string }>(
-    "SELECT * FROM admins WHERE email=$1", [email]
+    "SELECT * FROM admins WHERE email=$1",
+    [email]
   );
   const admin = rows[0];
   if (!admin) return res.status(401).json({ error: "Invalid creds" });
@@ -31,11 +32,14 @@ router.post("/login", async (req, res) => {
   const ok = await bcrypt.compare(password, admin.password_hash);
   if (!ok) return res.status(401).json({ error: "Invalid creds" });
 
+  const expiresIn = (process.env.JWT_EXPIRES_IN || "7d") as SignOptions["expiresIn"];
+
   const token = jwt.sign(
     { id: admin.id, email: admin.email },
     process.env.JWT_SECRET!,
-    { expiresIn: process.env.JWT_EXPIRES_IN || "7d" }
+    { expiresIn }
   );
+
   res.json({ token, admin: { id: admin.id, email: admin.email } });
 });
 
