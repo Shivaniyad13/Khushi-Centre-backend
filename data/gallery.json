@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "id": "736ba219-d076-4bc5-af90-34352aac5e2c",
+      "url": "http://localhost:5000/uploads/gallery/1790705038666-1df3db83.jpg",
+      "caption": "UP International Trade Show (UPITS)"
+    },
+    {
+      "id": "af25c11c-4b8a-41fc-bb29-44c4409fcbfd",
+      "url": "http://localhost:5000/uploads/gallery/1790704921255-b62f5e9c.jpg"
+    }
+  ]
+}
