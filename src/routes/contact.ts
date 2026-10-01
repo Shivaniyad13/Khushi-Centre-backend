@@ -1,46 +1,35 @@
 import { Router, type Request, type Response } from "express";
-import path from "path";
-import fs from "fs";
-import crypto from "crypto";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
-import type { ContactMessage } from "../types/contact.js";
+import { prisma } from "../lib/prisma.js";
 
 const router = Router();
 
-const dataDir = path.join(process.cwd(), "data");
-const jsonFilePath = path.join(dataDir, "contact.json");
-
-interface ContactData {
-  messages: ContactMessage[];
-}
-
-function readContactData(): ContactData {
-  try {
-    if (!fs.existsSync(jsonFilePath)) {
-      if (!fs.existsSync(dataDir)) {
-        fs.mkdirSync(dataDir, { recursive: true });
-      }
-      const initial: ContactData = { messages: [] };
-      fs.writeFileSync(jsonFilePath, JSON.stringify(initial, null, 2), "utf-8");
-      return initial;
-    }
-    const raw = fs.readFileSync(jsonFilePath, "utf-8");
-    return JSON.parse(raw) as ContactData;
-  } catch (err) {
-    console.error("Error reading contact.json:", err);
-    return { messages: [] };
-  }
-}
-
-function writeContactData(data: ContactData): void {
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
-  }
-  fs.writeFileSync(jsonFilePath, JSON.stringify(data, null, 2), "utf-8");
+/* Helper function to format Prisma Contact to frontend expected shape */
+function formatContact(contact: {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  subject: string | null;
+  message: string;
+  read: boolean;
+  status: string | null;
+  createdAt: Date | null;
+}) {
+  return {
+    id: contact.id,
+    name: contact.name,
+    email: contact.email,
+    phone: contact.phone || undefined,
+    subject: contact.subject || undefined,
+    message: contact.message,
+    createdAt: contact.createdAt ? contact.createdAt.toISOString() : new Date().toISOString(),
+    read: contact.read,
+  };
 }
 
 /* ---------- 1. POST /api/contact (Public contact submit) ---------- */
-router.post("/", (req: Request, res: Response): void => {
+router.post("/", async (req: Request, res: Response): Promise<void> => {
   try {
     const { name, email, phone, subject, message } = req.body as {
       name?: string;
@@ -55,108 +44,148 @@ router.post("/", (req: Request, res: Response): void => {
       return;
     }
 
-    const newMessage: ContactMessage = {
-      id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
-      name: name.trim(),
-      email: email.trim(),
-      phone: phone ? phone.trim() : undefined,
-      subject: subject ? subject.trim() : undefined,
-      message: message.trim(),
-      createdAt: new Date().toISOString(),
-      read: false,
-    };
+    const created = await prisma.contact.create({
+      data: {
+        name: name.trim(),
+        email: email.trim(),
+        phone: phone ? phone.trim() : null,
+        subject: subject ? subject.trim() : null,
+        message: message.trim(),
+        read: false,
+        status: "new",
+      },
+    });
 
-    const data = readContactData();
-    data.messages.unshift(newMessage); // latest first
-    writeContactData(data);
-
-    res.status(201).json({ success: true, message: newMessage });
+    res.status(201).json({ success: true, message: formatContact(created) });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to submit message";
+    console.error("Contact submit error:", err);
     res.status(500).json({ error: msg });
   }
 });
 
 /* ---------- 2. GET /api/contact (Protected: List all, latest first) ---------- */
-router.get("/", requireAuth, (_req: AuthRequest, res: Response): void => {
+router.get("/", requireAuth, async (_req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const data = readContactData();
-    res.json(data.messages);
+    const messages = await prisma.contact.findMany({
+      orderBy: { createdAt: "desc" },
+    });
+
+    const formatted = messages.map(formatContact);
+    res.json(formatted);
   } catch (err) {
+    console.error("Fetch contacts error:", err);
     res.status(500).json({ error: "Failed to fetch contact messages" });
   }
 });
 
 /* ---------- 3. PATCH /api/contact/:id/read (Protected: Toggle read status) ---------- */
-router.patch("/:id/read", requireAuth, (req: AuthRequest, res: Response): void => {
+router.patch("/:id/read", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
-    const data = readContactData();
-    const target = data.messages.find((m) => m.id === id);
+    const id = String(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: "Invalid contact ID" });
+      return;
+    }
+
+    const target = await prisma.contact.findUnique({
+      where: { id },
+    });
 
     if (!target) {
       res.status(404).json({ error: "Message not found" });
       return;
     }
 
-    // If explicit read property passed, use it; otherwise toggle
+    let newRead: boolean;
     if (typeof req.body?.read === "boolean") {
-      target.read = req.body.read;
+      newRead = req.body.read;
     } else {
-      target.read = !target.read;
+      newRead = !target.read;
     }
 
-    writeContactData(data);
-    res.json({ success: true, message: target });
+    const updated = await prisma.contact.update({
+      where: { id },
+      data: {
+        read: newRead,
+        status: newRead ? "read" : "new",
+      },
+    });
+
+    res.json({ success: true, message: formatContact(updated) });
   } catch (err) {
+    console.error("Update read error:", err);
     res.status(500).json({ error: "Failed to update read status" });
   }
 });
 
 /* ---------- Generic PATCH /api/contact/:id (Protected) ---------- */
-router.patch("/:id", requireAuth, (req: AuthRequest, res: Response): void => {
+router.patch("/:id", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
-    const data = readContactData();
-    const target = data.messages.find((m) => m.id === id);
+    const id = String(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: "Invalid contact ID" });
+      return;
+    }
+
+    const target = await prisma.contact.findUnique({
+      where: { id },
+    });
 
     if (!target) {
       res.status(404).json({ error: "Message not found" });
       return;
     }
 
+    let newRead: boolean;
     if (typeof req.body?.read === "boolean") {
-      target.read = req.body.read;
+      newRead = req.body.read;
     } else if (req.body?.status) {
-      target.read = req.body.status === "read" || req.body.status === "replied";
+      newRead = req.body.status === "read" || req.body.status === "replied";
     } else {
-      target.read = !target.read;
+      newRead = !target.read;
     }
 
-    writeContactData(data);
-    res.json({ success: true, message: target });
+    const updated = await prisma.contact.update({
+      where: { id },
+      data: {
+        read: newRead,
+        status: newRead ? "read" : "new",
+      },
+    });
+
+    res.json({ success: true, message: formatContact(updated) });
   } catch (err) {
+    console.error("Update contact error:", err);
     res.status(500).json({ error: "Failed to update message" });
   }
 });
 
 /* ---------- 4. DELETE /api/contact/:id (Protected) ---------- */
-router.delete("/:id", requireAuth, (req: AuthRequest, res: Response): void => {
+router.delete("/:id", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
-    const data = readContactData();
-    const index = data.messages.findIndex((m) => m.id === id);
+    const id = String(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: "Invalid contact ID" });
+      return;
+    }
 
-    if (index === -1) {
+    const target = await prisma.contact.findUnique({
+      where: { id },
+    });
+
+    if (!target) {
       res.status(404).json({ error: "Message not found" });
       return;
     }
 
-    data.messages.splice(index, 1);
-    writeContactData(data);
+    await prisma.contact.delete({
+      where: { id },
+    });
 
     res.json({ success: true, message: "Contact message deleted successfully" });
   } catch (err) {
+    console.error("Delete contact error:", err);
     res.status(500).json({ error: "Failed to delete contact message" });
   }
 });

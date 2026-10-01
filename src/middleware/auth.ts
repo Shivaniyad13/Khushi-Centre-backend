@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
 export interface AuthRequest extends Request {
-  admin?: { id: number; email: string };
+ admin?: { id: string; email: string };
 }
 
 export function requireAuth(
@@ -20,9 +20,9 @@ export function requireAuth(
   try {
     const token = header.slice(7);
     const payload = jwt.verify(token, process.env.JWT_SECRET!) as {
-      id: number;
-      email: string;
-    };
+  id: string;
+  email: string;
+};
     req.admin = { id: payload.id, email: payload.email };
     next();
   } catch {

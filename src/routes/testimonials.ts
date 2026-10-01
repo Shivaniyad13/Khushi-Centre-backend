@@ -1,32 +1,65 @@
 import { Router } from "express";
-import { query } from "../lib/db.js";
 import { requireAuth } from "../middleware/auth.js";
+import { prisma } from "../lib/prisma.js";
 
 const router = Router();
 
+/* ---------- POST /api/testimonials ---------- */
 router.post("/", async (req, res) => {
-  const { name, message } = req.body;
-  if (!name || !message) return res.status(400).json({ error: "Missing fields" });
-  const rows = await query(
-    "INSERT INTO testimonials (name,message) VALUES ($1,$2) RETURNING *",
-    [name, message]
-  );
-  res.json(rows[0]);
+  try {
+    const { name, message } = req.body as { name?: string; message?: string };
+    if (!name || !message) {
+      return res.status(400).json({ error: "Missing fields" });
+    }
+
+    const created = await prisma.testimonial.create({
+      data: {
+        name: name.trim(),
+        message: message.trim(),
+        approved: false,
+      },
+    });
+
+    res.json(created);
+  } catch (err) {
+    console.error("Create testimonial error:", err);
+    res.status(500).json({ error: "Failed to create testimonial" });
+  }
 });
 
+/* ---------- GET /api/testimonials ---------- */
 router.get("/", async (_req, res) => {
-  const rows = await query(
-    "SELECT * FROM testimonials WHERE approved=true ORDER BY created_at DESC"
-  );
-  res.json(rows);
+  try {
+    const testimonials = await prisma.testimonial.findMany({
+      where: { approved: true },
+      orderBy: { createdAt: "desc" },
+    });
+
+    res.json(testimonials);
+  } catch (err) {
+    console.error("Fetch testimonials error:", err);
+    res.status(500).json({ error: "Failed to fetch testimonials" });
+  }
 });
 
+/* ---------- PATCH /api/testimonials/:id/approve ---------- */
 router.patch("/:id/approve", requireAuth, async (req, res) => {
-  const rows = await query(
-    "UPDATE testimonials SET approved=true WHERE id=$1 RETURNING *",
-    [req.params.id]
-  );
-  res.json(rows[0]);
+  try {
+   const id = String(req.params.id);
+    if (!id) {
+      return res.status(400).json({ error: "Invalid testimonial ID" });
+    }
+
+    const updated = await prisma.testimonial.update({
+      where: { id },
+      data: { approved: true },
+    });
+
+    res.json(updated);
+  } catch (err) {
+    console.error("Approve testimonial error:", err);
+    res.status(500).json({ error: "Failed to approve testimonial" });
+  }
 });
 
 export default router;

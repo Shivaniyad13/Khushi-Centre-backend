@@ -1,7 +1,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
-import jwt, { SignOptions } from "jsonwebtoken";
-import { query } from "../lib/db.js";
+import jwt, { type SignOptions } from "jsonwebtoken";
+import { prisma } from "../lib/prisma.js";
 
 const router = Router();
 
@@ -9,62 +9,64 @@ const DEFAULT_ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@khushicentre.in";
 const DEFAULT_ADMIN_PASS = process.env.ADMIN_PASSWORD || "admin123";
 const JWT_SECRET = process.env.JWT_SECRET || "khushi_super_secret_jwt_key_2026";
 
+/* ---------- POST /api/admin/register ---------- */
 router.post("/register", async (req, res) => {
   try {
-    const { email, password, name } = req.body;
-    if (!email || !password) return res.status(400).json({ error: "Missing fields" });
+    const { email, password, name } = req.body as {
+      email?: string;
+      password?: string;
+      name?: string;
+    };
 
-    const existing = await query("SELECT id FROM admins WHERE email=$1", [email]);
-    if (existing.length) return res.status(409).json({ error: "Email exists" });
+    if (!email || !password) {
+      return res.status(400).json({ error: "Missing fields" });
+    }
+
+    const existing = await prisma.admin.findUnique({
+      where: { email: email.trim() },
+    });
+
+    if (existing) {
+      return res.status(409).json({ error: "Email exists" });
+    }
 
     const hash = await bcrypt.hash(password, 10);
-    const rows = await query(
-      "INSERT INTO admins (email, password_hash, name) VALUES ($1,$2,$3) RETURNING id,email,name",
-      [email, hash, name || null]
-    );
-    res.json(rows[0]);
+    const newAdmin = await prisma.admin.create({
+      data: {
+        email: email.trim(),
+        passwordHash: hash,
+        name: name ? name.trim() : null,
+      },
+    });
+
+    res.json({ id: newAdmin.id, email: newAdmin.email, name: newAdmin.name });
   } catch (err) {
+    console.error("Register error:", err);
     res.status(500).json({ error: "Database error" });
   }
 });
 
+/* ---------- POST /api/admin/login ---------- */
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body as {
+      email?: string;
+      password?: string;
+    };
+
     if (!email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
     }
+    let adminFound: { id: string; email: string } | null = null;
 
-    let adminFound: { id: number | string; email: string } | null = null;
+    const dbAdmin = await prisma.admin.findUnique({
+      where: { email: email.trim() },
+    });
 
-    try {
-      const rows = await query<{ id: number; email: string; password_hash: string }>(
-        "SELECT * FROM admins WHERE email=$1",
-        [email]
-      );
-      if (rows.length > 0) {
-        const dbAdmin = rows[0];
-        const ok = await bcrypt.compare(password, dbAdmin.password_hash);
-        if (ok) {
-          adminFound = { id: dbAdmin.id, email: dbAdmin.email };
-        }
-      }
-    } catch (dbErr) {
-      // DB down or not configured, fallback to JSON/env static check
-      console.warn("DB connection fallback for admin login:", dbErr instanceof Error ? dbErr.message : dbErr);
-    }
-
-    // Static fallback check if DB query didn't find admin
-    if (!adminFound) {
-      const cleanInputEmail = email.trim().toLowerCase();
-      const cleanDefaultEmail = DEFAULT_ADMIN_EMAIL.trim().toLowerCase();
-      const cleanAltEmail = "admin@khushi.com";
-
-      if (
-        (cleanInputEmail === cleanDefaultEmail || cleanInputEmail === cleanAltEmail) &&
-        (password === DEFAULT_ADMIN_PASS || password === "admin123")
-      ) {
-        adminFound = { id: "admin-1", email: cleanInputEmail };
+    if (dbAdmin) {
+      const ok = await bcrypt.compare(password, dbAdmin.passwordHash);
+      if (ok) {
+        adminFound = { id: dbAdmin.id, email: dbAdmin.email };
       }
     }
 

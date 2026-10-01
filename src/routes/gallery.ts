@@ -4,45 +4,19 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
-import type { GalleryData, GalleryImage } from "../types/gallery.js";
+import { prisma } from "../lib/prisma.js";
 
 const router = Router();
 
-// File paths
-const dataDir = path.join(process.cwd(), "data");
-const jsonFilePath = path.join(dataDir, "gallery.json");
+// Directory setup
 const uploadDir = path.join(process.cwd(), "public", "uploads", "gallery");
 const uploadDirAlt = path.join(process.cwd(), "uploads", "gallery");
 
-// Ensure directories exist
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
-}
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 if (!fs.existsSync(uploadDirAlt)) {
   fs.mkdirSync(uploadDirAlt, { recursive: true });
-}
-
-// Ensure JSON file exists
-function readGalleryData(): GalleryData {
-  try {
-    if (!fs.existsSync(jsonFilePath)) {
-      const initial: GalleryData = { images: [] };
-      fs.writeFileSync(jsonFilePath, JSON.stringify(initial, null, 2));
-      return initial;
-    }
-    const raw = fs.readFileSync(jsonFilePath, "utf-8");
-    return JSON.parse(raw) as GalleryData;
-  } catch (err) {
-    console.error("Error reading gallery.json:", err);
-    return { images: [] };
-  }
-}
-
-function writeGalleryData(data: GalleryData): void {
-  fs.writeFileSync(jsonFilePath, JSON.stringify(data, null, 2), "utf-8");
 }
 
 /* ---------- Multer Setup ---------- */
@@ -71,11 +45,21 @@ const upload = multer({
 });
 
 /* ---------- 1. GET /api/gallery (Public) ---------- */
-router.get("/", (_req: Request, res: Response): void => {
+router.get("/", async (_req: Request, res: Response): Promise<void> => {
   try {
-    const data = readGalleryData();
-    res.json(data);
+    const images = await prisma.gallery.findMany({
+      orderBy: { createdAt: "desc" },
+    });
+
+    const formatted = images.map((img) => ({
+      id: img.id,
+      url: img.url,
+      caption: img.caption || undefined,
+    }));
+
+    res.json({ images: formatted });
   } catch (err) {
+    console.error("Gallery fetch error:", err);
     res.status(500).json({ error: "Failed to fetch gallery images" });
   }
 });
@@ -85,14 +69,14 @@ router.post(
   "/upload",
   requireAuth,
   upload.single("file"),
-  (req: AuthRequest, res: Response): void => {
+  async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       if (!req.file) {
         res.status(400).json({ error: "No image file uploaded" });
         return;
       }
 
-      // Also copy to uploadDirAlt for dual serving fallback
+      // Copy to uploadDirAlt for dual serving fallback
       const altFilePath = path.join(uploadDirAlt, req.file.filename);
       try {
         fs.copyFileSync(req.file.path, altFilePath);
@@ -106,15 +90,18 @@ router.post(
       const baseUrl = process.env.API_URL || `${protocol}://${host}`;
       const imageUrl = `${baseUrl}/uploads/gallery/${req.file.filename}`;
 
-      const newImage: GalleryImage = {
-        id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
-        url: imageUrl,
-        caption: caption || undefined,
-      };
+      const created = await prisma.gallery.create({
+        data: {
+          url: imageUrl,
+          caption: caption || null,
+        },
+      });
 
-      const data = readGalleryData();
-      data.images.unshift(newImage); // latest first
-      writeGalleryData(data);
+      const newImage = {
+        id: created.id,
+        url: created.url,
+        caption: created.caption || undefined,
+      };
 
       res.status(201).json({ success: true, image: newImage });
     } catch (err) {
@@ -128,41 +115,44 @@ router.post(
 router.delete(
   "/:id",
   requireAuth,
-  (req: AuthRequest, res: Response): void => {
+  async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const imageId = req.params.id;
+      const imageId = String(req.params.id);
       if (!imageId) {
         res.status(400).json({ error: "Image ID required" });
         return;
       }
 
-      const data = readGalleryData();
-      const targetIndex = data.images.findIndex((img) => img.id === imageId);
+      const target = await prisma.gallery.findUnique({
+        where: { id: imageId },
+      });
 
-      if (targetIndex === -1) {
+      if (!target) {
         res.status(404).json({ error: "Image not found" });
         return;
       }
 
-      const [targetImage] = data.images.splice(targetIndex, 1);
+      await prisma.gallery.delete({
+        where: { id: imageId },
+      });
 
       // Attempt to delete physical file
-      if (targetImage && targetImage.url) {
-        const filename = path.basename(targetImage.url);
+      if (target.url) {
+        const filename = path.basename(target.url);
         const filePrimary = path.join(uploadDir, filename);
         const fileAlt = path.join(uploadDirAlt, filename);
 
         if (fs.existsSync(filePrimary)) {
-          fs.unlinkSync(filePrimary);
+          try { fs.unlinkSync(filePrimary); } catch {}
         }
         if (fs.existsSync(fileAlt)) {
-          fs.unlinkSync(fileAlt);
+          try { fs.unlinkSync(fileAlt); } catch {}
         }
       }
 
-      writeGalleryData(data);
       res.json({ success: true, message: "Image deleted successfully" });
     } catch (err) {
+      console.error("Gallery delete error:", err);
       res.status(500).json({ error: "Failed to delete image" });
     }
   }
@@ -172,7 +162,7 @@ router.delete(
 router.delete(
   "/upload",
   requireAuth,
-  (req: AuthRequest, res: Response): void => {
+  async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const { id } = req.body as { id?: string };
       if (!id) {
@@ -180,28 +170,35 @@ router.delete(
         return;
       }
 
-      const data = readGalleryData();
-      const targetIndex = data.images.findIndex((img) => img.id === id);
+      const target = await prisma.gallery.findUnique({
+        where: { id },
+      });
 
-      if (targetIndex === -1) {
+      if (!target) {
         res.status(404).json({ error: "Image not found" });
         return;
       }
 
-      const [targetImage] = data.images.splice(targetIndex, 1);
+      await prisma.gallery.delete({
+        where: { id },
+      });
 
-      if (targetImage && targetImage.url) {
-        const filename = path.basename(targetImage.url);
+      if (target.url) {
+        const filename = path.basename(target.url);
         const filePrimary = path.join(uploadDir, filename);
         const fileAlt = path.join(uploadDirAlt, filename);
 
-        if (fs.existsSync(filePrimary)) fs.unlinkSync(filePrimary);
-        if (fs.existsSync(fileAlt)) fs.unlinkSync(fileAlt);
+        if (fs.existsSync(filePrimary)) {
+          try { fs.unlinkSync(filePrimary); } catch {}
+        }
+        if (fs.existsSync(fileAlt)) {
+          try { fs.unlinkSync(fileAlt); } catch {}
+        }
       }
 
-      writeGalleryData(data);
       res.json({ success: true, message: "Image deleted successfully" });
     } catch (err) {
+      console.error("Gallery delete error:", err);
       res.status(500).json({ error: "Failed to delete image" });
     }
   }

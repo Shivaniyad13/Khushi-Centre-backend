@@ -2,14 +2,10 @@ import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
-import crypto from "crypto";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
-import type { Donation } from "../types/donation.js";
+import { prisma } from "../lib/prisma.js";
 
 const router = Router();
-
-const dataDir = path.join(process.cwd(), "data");
-const jsonFilePath = path.join(dataDir, "donation.json");
 
 /* ---------- Multer Setup for FormData / Screenshots ---------- */
 const uploadDir = path.join(process.cwd(), "public", "uploads", "payment-screenshots");
@@ -36,40 +32,49 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
 });
 
-interface DonationData {
-  donations: Donation[];
-}
+/* Helper function to format Prisma Donation model to frontend expected shape */
+function formatDonation(donation: {
+  id: string;
+  donorName: string;
+  email: string | null;
+  phone: string | null;
+  amount: number;
+  currency: string;
+  purpose: string | null;
+  campaign: string | null;
+  paymentId: string | null;
+  screenshotUrl: string | null;
+  status: string | null;
+  createdAt: Date | null;
+}) {
+  const statusLower = (donation.status || "pending").toLowerCase();
+  const validStatus: "pending" | "success" | "failed" =
+    statusLower === "verified" || statusLower === "success"
+      ? "success"
+      : statusLower === "rejected" || statusLower === "failed"
+      ? "failed"
+      : "pending";
 
-function readDonationData(): DonationData {
-  try {
-    if (!fs.existsSync(jsonFilePath)) {
-      if (!fs.existsSync(dataDir)) {
-        fs.mkdirSync(dataDir, { recursive: true });
-      }
-      const initial: DonationData = { donations: [] };
-      fs.writeFileSync(jsonFilePath, JSON.stringify(initial, null, 2), "utf-8");
-      return initial;
-    }
-    const raw = fs.readFileSync(jsonFilePath, "utf-8");
-    return JSON.parse(raw) as DonationData;
-  } catch (err) {
-    console.error("Error reading donation.json:", err);
-    return { donations: [] };
-  }
-}
-
-function writeDonationData(data: DonationData): void {
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
-  }
-  fs.writeFileSync(jsonFilePath, JSON.stringify(data, null, 2), "utf-8");
+  return {
+    id: donation.id,
+    donorName: donation.donorName,
+    email: donation.email || "",
+    phone: donation.phone || undefined,
+    amount: Number(donation.amount),
+    currency: donation.currency || "INR",
+    purpose: donation.purpose || donation.campaign || undefined,
+    paymentId: donation.paymentId || undefined,
+    screenshotUrl: donation.screenshotUrl || undefined,
+    status: validStatus,
+    createdAt: donation.createdAt ? donation.createdAt.toISOString() : new Date().toISOString(),
+  };
 }
 
 /* ---------- 1. POST /api/donation (Public) ---------- */
 router.post(
   "/",
   upload.any(),
-  (req: Request, res: Response): void => {
+  async (req: Request, res: Response): Promise<void> => {
     try {
       const body = (req.body || {}) as {
         donorName?: string;
@@ -81,7 +86,8 @@ router.post(
         purpose?: string;
         campaign?: string;
         paymentId?: string;
-        status?: "pending" | "success" | "failed";
+        status?: string;
+        message?: string;
       };
 
       const {
@@ -95,6 +101,7 @@ router.post(
         campaign,
         paymentId,
         status,
+        message,
       } = body;
 
       const finalName = (donorName || name || "").trim();
@@ -109,39 +116,42 @@ router.post(
         return;
       }
 
-      const validStatus: "pending" | "success" | "failed" =
-        status && ["pending", "success", "failed"].includes(status) ? status : "pending";
+      const statusLower = (status || "pending").toLowerCase();
+      const validStatus =
+        ["pending", "success", "failed"].includes(statusLower)
+          ? statusLower
+          : statusLower === "verified"
+          ? "success"
+          : "pending";
 
-      const newDonation: Donation = {
-        id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
-        donorName: finalName,
-        email: (email || "").trim(),
-        phone: phone ? phone.trim() : undefined,
-        amount: numAmount,
-        currency: currency || "INR",
-        purpose: purpose || campaign || undefined,
-        paymentId: paymentId || undefined,
-        status: validStatus,
-        createdAt: new Date().toISOString(),
-      };
+      const created = await prisma.donation.create({
+        data: {
+          donorName: finalName,
+          email: email ? email.trim() : null,
+          phone: phone ? phone.trim() : null,
+          amount: numAmount,
+          currency: currency || "INR",
+          purpose: purpose || campaign || null,
+          campaign: campaign || purpose || null,
+          paymentId: paymentId || null,
+          message: message ? message.trim() : null,
+          status: validStatus,
+        },
+      });
 
-      const data = readDonationData();
-      data.donations.unshift(newDonation); // latest first
-      writeDonationData(data);
-
-      res.status(201).json({ success: true, donation: newDonation });
+      res.status(201).json({ success: true, donation: formatDonation(created) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to record donation";
+      console.error("Create donation error:", err);
       res.status(500).json({ error: msg });
     }
   }
 );
 
 /* ---------- 2. GET /api/donation/stats (Protected) ---------- */
-router.get("/stats", requireAuth, (_req: AuthRequest, res: Response): void => {
+router.get("/stats", requireAuth, async (_req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const data = readDonationData();
-    const donations = data.donations;
+    const donations = await prisma.donation.findMany();
 
     const now = new Date();
     const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
@@ -160,16 +170,17 @@ router.get("/stats", requireAuth, (_req: AuthRequest, res: Response): void => {
     };
 
     donations.forEach((d) => {
-      const isSuccess = d.status === "success";
+      const formatted = formatDonation(d);
+      const isSuccess = formatted.status === "success";
       if (isSuccess) {
-        totalAmount += d.amount;
+        totalAmount += formatted.amount;
       }
 
-      if (d.status in statusBreakdown) {
-        statusBreakdown[d.status]++;
+      if (formatted.status in statusBreakdown) {
+        statusBreakdown[formatted.status]++;
       }
 
-      const dDate = new Date(d.createdAt);
+      const dDate = d.createdAt ? new Date(d.createdAt) : new Date();
       const dYearMonth = `${dDate.getFullYear()}-${String(dDate.getMonth() + 1).padStart(
         2,
         "0"
@@ -178,7 +189,7 @@ router.get("/stats", requireAuth, (_req: AuthRequest, res: Response): void => {
       if (dYearMonth === currentYearMonth) {
         thisMonthCount++;
         if (isSuccess) {
-          thisMonthAmount += d.amount;
+          thisMonthAmount += formatted.amount;
         }
       }
     });
@@ -191,65 +202,95 @@ router.get("/stats", requireAuth, (_req: AuthRequest, res: Response): void => {
       statusBreakdown,
     });
   } catch (err) {
+    console.error("Donation stats error:", err);
     res.status(500).json({ error: "Failed to fetch donation statistics" });
   }
 });
 
 /* ---------- 3. GET /api/donation (Protected: List all) ---------- */
-router.get("/", requireAuth, (_req: AuthRequest, res: Response): void => {
+router.get("/", requireAuth, async (_req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const data = readDonationData();
-    res.json(data.donations);
+    const donations = await prisma.donation.findMany({
+      orderBy: { createdAt: "desc" },
+    });
+
+    const formatted = donations.map(formatDonation);
+    res.json(formatted);
   } catch (err) {
+    console.error("Fetch donations error:", err);
     res.status(500).json({ error: "Failed to fetch donations" });
   }
 });
 
-/* ---------- 4. PATCH /api/donation/:id (Protected: Update status) ---------- */
-router.patch("/:id", requireAuth, (req: AuthRequest, res: Response): void => {
+/* ---------- 4. PATCH /api/donation/:id & /api/donation/:id/status (Protected: Update status) ---------- */
+const handleUpdateStatus = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
-    const { status } = req.body as { status?: "pending" | "success" | "failed" };
-
-    if (!status || !["pending", "success", "failed"].includes(status)) {
-      res.status(400).json({ error: "Valid status ('pending' | 'success' | 'failed') is required" });
+    const id = String(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: "Invalid donation ID" });
       return;
     }
 
-    const data = readDonationData();
-    const target = data.donations.find((d) => d.id === id);
+    const { status } = req.body as { status?: string };
+    const rawStatus = (status || "").toLowerCase();
+
+    const allowed = ["pending", "success", "failed", "verified", "rejected"];
+    if (!rawStatus || !allowed.includes(rawStatus)) {
+      res.status(400).json({ error: "Valid status is required" });
+      return;
+    }
+
+    const target = await prisma.donation.findUnique({
+      where: { id },
+    });
 
     if (!target) {
       res.status(404).json({ error: "Donation record not found" });
       return;
     }
 
-    target.status = status;
-    writeDonationData(data);
+    const dbStatus = rawStatus === "verified" ? "success" : rawStatus === "rejected" ? "failed" : rawStatus;
 
-    res.json({ success: true, donation: target });
+    const updated = await prisma.donation.update({
+      where: { id },
+      data: { status: dbStatus },
+    });
+
+    res.json({ success: true, donation: formatDonation(updated) });
   } catch (err) {
+    console.error("Update donation status error:", err);
     res.status(500).json({ error: "Failed to update donation status" });
   }
-});
+};
+
+router.patch("/:id", requireAuth, handleUpdateStatus);
+router.patch("/:id/status", requireAuth, handleUpdateStatus);
 
 /* ---------- 5. DELETE /api/donation/:id (Protected) ---------- */
-router.delete("/:id", requireAuth, (req: AuthRequest, res: Response): void => {
+router.delete("/:id", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { id } = req.params;
-    const data = readDonationData();
-    const index = data.donations.findIndex((d) => d.id === id);
+    const id = String(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: "Invalid donation ID" });
+      return;
+    }
 
-    if (index === -1) {
+    const target = await prisma.donation.findUnique({
+      where: { id },
+    });
+
+    if (!target) {
       res.status(404).json({ error: "Donation record not found" });
       return;
     }
 
-    data.donations.splice(index, 1);
-    writeDonationData(data);
+    await prisma.donation.delete({
+      where: { id },
+    });
 
     res.json({ success: true, message: "Donation record deleted successfully" });
   } catch (err) {
+    console.error("Delete donation error:", err);
     res.status(500).json({ error: "Failed to delete donation record" });
   }
 });
