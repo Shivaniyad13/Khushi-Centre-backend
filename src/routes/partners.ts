@@ -1,0 +1,95 @@
+import { Router, type Request, type Response } from "express";
+import multer from "multer";
+import path from "path";
+import fs from "fs";
+import { prisma } from "../lib/prisma.js";
+import { sendPartnerAlert } from "../lib/mailer.js";
+
+const router = Router();
+
+const uploadDir = path.join(process.cwd(), "public", "uploads", "partners");
+fs.mkdirSync(uploadDir, { recursive: true });
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadDir),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) cb(null, true);
+    else cb(new Error("Only image files allowed"));
+  },
+});
+
+router.get("/", async (_req: Request, res: Response) => {
+  try {
+    const partners = await prisma.partner.findMany({
+      where: { status: "approved" },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(partners);
+  } catch (err) {
+    console.error("Fetch partners error:", err);
+    res.status(500).json({ error: "Failed to fetch partners" });
+  }
+});
+
+router.post("/", upload.single("logo"), async (req: Request, res: Response) => {
+  try {
+    const { name, website, description, email, phone } = req.body as {
+      name?: string;
+      website?: string;
+      description?: string;
+      email?: string;
+      phone?: string;
+    };
+
+    if (!name || !name.trim()) {
+      res.status(400).json({ error: "Partner name is required" });
+      return;
+    }
+
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: "Logo is required" });
+      return;
+    }
+
+    const logoUrl = `/uploads/partners/${file.filename}`;
+
+    const created = await prisma.partner.create({
+      data: {
+        name: name.trim(),
+        website: website?.trim() || null,
+        description: description?.trim() || null,
+        email: email?.trim() || null,
+        phone: phone?.trim() || null,
+        logoUrl,
+        status: "pending",
+      },
+    });
+
+    sendPartnerAlert({
+      name: created.name,
+      email: created.email || undefined,
+      phone: created.phone || undefined,
+      website: created.website || undefined,
+      description: created.description || undefined,
+      logoUrl,
+    }).catch((e) => console.error("Partner alert email failed:", e));
+
+    res.status(201).json({ success: true, partner: created });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Failed to submit";
+    console.error("Partner submit error:", err);
+    res.status(500).json({ error: msg });
+  }
+});
+
+export default router;

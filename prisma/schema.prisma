@@ -67,3 +67,19 @@ model Testimonial {
 
   @@map("testimonials")
 }
+
+
+
+model Partner {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(255)
+  website     String?  @db.VarChar(500)
+  description String?
+  email       String?  @db.VarChar(255)
+  phone       String?  @db.VarChar(20)
+  logoUrl     String   @map("logo_url")
+  status      String   @default("pending") @db.VarChar(20)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("partners")
+}

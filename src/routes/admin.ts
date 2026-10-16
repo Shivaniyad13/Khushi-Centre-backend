@@ -2,14 +2,12 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import jwt, { type SignOptions } from "jsonwebtoken";
 import { prisma } from "../lib/prisma.js";
+import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 
 const router = Router();
 
-const DEFAULT_ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@khushicentre.in";
-const DEFAULT_ADMIN_PASS = process.env.ADMIN_PASSWORD || "admin123";
 const JWT_SECRET = process.env.JWT_SECRET || "khushi_super_secret_jwt_key_2026";
 
-/* ---------- POST /api/admin/register ---------- */
 router.post("/register", async (req, res) => {
   try {
     const { email, password, name } = req.body as {
@@ -46,7 +44,6 @@ router.post("/register", async (req, res) => {
   }
 });
 
-/* ---------- POST /api/admin/login ---------- */
 router.post("/login", async (req, res) => {
   try {
     const { email, password } = req.body as {
@@ -57,35 +54,78 @@ router.post("/login", async (req, res) => {
     if (!email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
     }
-    let adminFound: { id: string; email: string } | null = null;
 
     const dbAdmin = await prisma.admin.findUnique({
       where: { email: email.trim() },
     });
 
-    if (dbAdmin) {
-      const ok = await bcrypt.compare(password, dbAdmin.passwordHash);
-      if (ok) {
-        adminFound = { id: dbAdmin.id, email: dbAdmin.email };
-      }
+    if (!dbAdmin) {
+      return res.status(401).json({ error: "Invalid email or password" });
     }
 
-    if (!adminFound) {
+    const ok = await bcrypt.compare(password, dbAdmin.passwordHash);
+    if (!ok) {
       return res.status(401).json({ error: "Invalid email or password" });
     }
 
     const expiresIn = (process.env.JWT_EXPIRES_IN || "7d") as SignOptions["expiresIn"];
 
     const token = jwt.sign(
-      { id: adminFound.id, email: adminFound.email },
+      { id: dbAdmin.id, email: dbAdmin.email },
       JWT_SECRET,
       { expiresIn }
     );
 
-    res.json({ token, admin: { id: adminFound.id, email: adminFound.email } });
+    res.json({ token, admin: { id: dbAdmin.id, email: dbAdmin.email } });
   } catch (err) {
     console.error("Login error:", err);
     res.status(500).json({ error: "Authentication failed" });
+  }
+});
+
+/* ---------- Partners ---------- */
+
+router.get("/partners", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const status = req.query.status as string | undefined;
+    const partners = await prisma.partner.findMany({
+      where: status && status !== "all" ? { status } : {},
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(partners);
+  } catch (err) {
+    console.error("Admin fetch partners error:", err);
+    res.status(500).json({ error: "Failed to fetch partners" });
+  }
+});
+
+router.patch("/partners/:id", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { status } = req.body as { status?: string };
+    if (!status || !["pending", "approved", "rejected"].includes(status)) {
+      res.status(400).json({ error: "Invalid status" });
+      return;
+    }
+    const updated = await prisma.partner.update({
+      where: { id },
+      data: { status },
+    });
+    res.json({ success: true, partner: updated });
+  } catch (err) {
+    console.error("Admin update partner error:", err);
+    res.status(500).json({ error: "Failed to update partner" });
+  }
+});
+
+router.delete("/partners/:id", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    await prisma.partner.delete({ where: { id } });
+    res.json({ success: true });
+  } catch (err) {
+    console.error("Admin delete partner error:", err);
+    res.status(500).json({ error: "Failed to delete partner" });
   }
 });
 

@@ -9,6 +9,8 @@ import donationRoutes from "./routes/donation.js";
 import testimonialRoutes from "./routes/testimonials.js";
 import contactRoutes from "./routes/contact.js";
 import galleryRoutes from "./routes/gallery.js";
+import partnerRoutes from "./routes/partners.js";
+import cashfreeRoutes from "./routes/cashfree.js";
 
 const app: Express = express();
 
@@ -28,5 +30,7 @@ app.use("/api/donations", donationRoutes);
 app.use("/api/testimonials", testimonialRoutes);
 app.use("/api/contact", contactRoutes);
 app.use("/api/gallery", galleryRoutes);
+app.use("/api/partners", partnerRoutes);
+app.use("/api/cashfree", cashfreeRoutes);
 
 export default app;

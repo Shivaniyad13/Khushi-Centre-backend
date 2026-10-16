@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
@@ -9,19 +9,17 @@ const router = Router();
 
 /* ---------- Multer Setup for FormData / Screenshots ---------- */
 const uploadDir = path.join(process.cwd(), "public", "uploads", "payment-screenshots");
-const uploadDirAlt = path.join(process.cwd(), "uploads", "payment-screenshots");
-
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-if (!fs.existsSync(uploadDirAlt)) {
-  fs.mkdirSync(uploadDirAlt, { recursive: true });
-}
+fs.mkdirSync(uploadDir, { recursive: true });
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadDir),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
+    const ext =
+      file.mimetype === "image/png"
+        ? ".png"
+        : file.mimetype === "image/webp"
+          ? ".webp"
+          : ".jpg";
     const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
     cb(null, unique);
   },
@@ -29,8 +27,31 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+    if (allowedTypes.has(file.mimetype)) cb(null, true);
+    else cb(new Error("Upload a JPG, PNG, or WebP payment screenshot"));
+  },
 });
+
+const uploadScreenshot: RequestHandler = (req, res, next) => {
+  upload.single("screenshot")(req, res, (err: unknown) => {
+    if (!err) {
+      next();
+      return;
+    }
+
+    if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
+      res.status(413).json({ error: "Screenshot must be 5 MB or smaller" });
+      return;
+    }
+
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Invalid screenshot upload",
+    });
+  });
+};
 
 /* Helper function to format Prisma Donation model to frontend expected shape */
 function formatDonation(donation: {
@@ -73,7 +94,7 @@ function formatDonation(donation: {
 /* ---------- 1. POST /api/donation (Public) ---------- */
 router.post(
   "/",
-  upload.any(),
+  uploadScreenshot,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const body = (req.body || {}) as {
@@ -86,7 +107,6 @@ router.post(
         purpose?: string;
         campaign?: string;
         paymentId?: string;
-        status?: string;
         message?: string;
       };
 
@@ -100,7 +120,6 @@ router.post(
         purpose,
         campaign,
         paymentId,
-        status,
         message,
       } = body;
 
@@ -116,14 +135,9 @@ router.post(
         return;
       }
 
-      const statusLower = (status || "pending").toLowerCase();
-      const validStatus =
-        ["pending", "success", "failed"].includes(statusLower)
-          ? statusLower
-          : statusLower === "verified"
-          ? "success"
-          : "pending";
-
+      const screenshotUrl = req.file
+        ? `/uploads/payment-screenshots/${req.file.filename}`
+        : null;
       const created = await prisma.donation.create({
         data: {
           donorName: finalName,
@@ -135,7 +149,8 @@ router.post(
           campaign: campaign || purpose || null,
           paymentId: paymentId || null,
           message: message ? message.trim() : null,
-          status: validStatus,
+          screenshotUrl,
+          status: "pending",
         },
       });
 
