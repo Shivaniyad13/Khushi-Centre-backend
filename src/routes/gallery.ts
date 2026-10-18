@@ -18,7 +18,7 @@ cloudinary.config({
 /* ---------- Multer + Cloudinary Storage ---------- */
 const storage = new CloudinaryStorage({
   cloudinary,
-  params: async (_req, file) => {
+  params: async (_req: Request, file: Express.Multer.File) => {
     const ext = file.originalname.split(".").pop()?.toLowerCase() || "jpg";
     return {
       folder: "khushi-centre/gallery",
