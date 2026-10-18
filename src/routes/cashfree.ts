@@ -131,7 +131,10 @@ router.post("/create-order", async (req: Request, res: Response) => {
       mode: isSandbox ? "sandbox" : "production",
     });
   } catch (err) {
-    console.error("Cashfree create-order error:", err);
+    console.error(
+      "Cashfree create-order error:",
+      err instanceof Error ? err.message : "Unknown error"
+    );
     const msg = getErrorMessage(err, "Failed to create order");
     res.status(500).json({ error: msg });
   }
