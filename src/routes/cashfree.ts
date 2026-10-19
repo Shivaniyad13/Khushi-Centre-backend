@@ -10,7 +10,15 @@ function getHttpsBaseUrl(value?: string): string | null {
 
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:") return null;
+    if (
+      url.protocol !== "https:" ||
+      url.hostname === "localhost" ||
+      url.hostname.endsWith(".localhost") ||
+      url.hostname === "[::1]" ||
+      url.hostname.startsWith("127.")
+    ) {
+      return null;
+    }
     return url.origin;
   } catch {
     return null;
