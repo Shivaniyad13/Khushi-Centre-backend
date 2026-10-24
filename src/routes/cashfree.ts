@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { cashfree } from "../lib/cashfree.js";
+import { getCashfree, getCashfreeMode } from "../lib/cashfree.js";
 import { prisma } from "../lib/prisma.js";
 
 const router = Router();
@@ -85,7 +85,7 @@ router.post("/create-order", async (req: Request, res: Response) => {
       );
     }
     const apiUrl = getHttpsBaseUrl(process.env.API_URL);
-    const isSandbox = process.env.CASHFREE_SANDBOX === "true";
+    const mode = getCashfreeMode();
 
     const orderReq = {
       order_id: orderId,
@@ -107,7 +107,7 @@ router.post("/create-order", async (req: Request, res: Response) => {
     };
 
     // ✅ SDK v6 signature: PGCreateOrder(orderReq) — api version nahi dena
-    const cfRes = await cashfree.PGCreateOrder(orderReq);
+    const cfRes = await getCashfree().PGCreateOrder(orderReq);
     const data = cfRes.data as {
       order_id?: string;
       payment_session_id?: string;
@@ -136,7 +136,7 @@ router.post("/create-order", async (req: Request, res: Response) => {
     res.json({
       order_id: orderId,
       payment_session_id: data.payment_session_id,
-      mode: isSandbox ? "sandbox" : "production",
+      mode,
     });
   } catch (err) {
     console.error(
@@ -162,7 +162,7 @@ router.post("/verify", async (req: Request, res: Response) => {
     }
 
     // ✅ SDK v6: PGFetchOrder(orderId) — api version nahi dena
-    const cfRes = await cashfree.PGFetchOrder(order_id);
+    const cfRes = await getCashfree().PGFetchOrder(order_id);
     const data = cfRes.data as {
       order_id?: string;
       order_status?: string;
