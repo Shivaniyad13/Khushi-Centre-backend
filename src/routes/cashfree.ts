@@ -53,7 +53,7 @@ router.post("/create-order", async (req: Request, res: Response) => {
       return;
     }
 
-    const { name, email, phone, amount, campaign, message } = req.body as {
+    const { name, email, phone, amount, campaign, message } = (req.body || {}) as {
       name?: string;
       email?: string;
       phone?: string;
@@ -155,7 +155,7 @@ router.post("/verify", async (req: Request, res: Response) => {
       return;
     }
 
-    const { order_id } = req.body as { order_id?: string };
+    const { order_id } = (req.body || {}) as { order_id?: string };
     if (!order_id) {
       res.status(400).json({ error: "order_id is required" });
       return;
