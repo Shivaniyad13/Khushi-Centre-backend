@@ -11,6 +11,7 @@ import contactRoutes from "./routes/contact.js";
 import galleryRoutes from "./routes/gallery.js";
 import partnerRoutes from "./routes/partners.js";
 import cashfreeRoutes from "./routes/cashfree.js";
+import articleRoutes from "./routes/articles.js";
 
 const app: Express = express();
 
@@ -32,5 +33,6 @@ app.use("/api/contact", contactRoutes);
 app.use("/api/gallery", galleryRoutes);
 app.use("/api/partners", partnerRoutes);
 app.use("/api/cashfree", cashfreeRoutes);
+app.use("/api/articles", articleRoutes);
 
 export default app;

@@ -22,8 +22,17 @@ const upload = multer({
   storage,
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype.startsWith("image/")) cb(null, true);
-    else cb(new Error("Only image files allowed"));
+    const allowedTypes = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"];
+    const allowedExtensions = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
+    const extension = path.extname(file.originalname).toLowerCase();
+    const validMime = allowedTypes.includes(file.mimetype.toLowerCase());
+    const validExtension = allowedExtensions.includes(extension);
+
+    if (validMime || (file.mimetype === "application/octet-stream" && validExtension)) {
+      cb(null, true);
+      return;
+    }
+    cb(new Error("Only PNG, JPG, JPEG, WEBP, or GIF images are allowed"));
   },
 });
 
