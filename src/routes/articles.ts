@@ -202,6 +202,7 @@ router.get("/admin", requireAuth, async (_req: AuthRequest, res: Response) => {
     });
     res.json(articles);
   } catch (err) {
+    console.error("Fetch admin articles error:", err);
     res.status(500).json({ error: "Failed to fetch articles" });
   }
 });
