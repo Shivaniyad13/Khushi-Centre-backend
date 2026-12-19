@@ -35,10 +35,8 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@cashfreepayments/cashfree-js": "^1.0.7",
     "@prisma/client": "^5.22.0",
     "bcryptjs": "^3.0.3",
-    "cashfree-pg": "^6.0.6",
     "cloudinary": "^1.41.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.2",

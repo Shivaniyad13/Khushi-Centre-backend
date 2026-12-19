@@ -40,24 +40,6 @@ model Contact {
   @@map("contacts")
 }
 
-model Donation {
-  id            String   @id @default(uuid())
-  donorName     String   @map("donor_name")
-  email         String?
-  phone         String?
-  campaign      String?
-  purpose       String?
-  amount        Float
-  currency      String   @default("INR")
-  message       String?
-  screenshotUrl String?  @map("screenshot_url")
-  paymentId     String?  @map("payment_id")
-  status        String   @default("pending")
-  createdAt     DateTime @default(now()) @map("created_at")
-
-  @@map("donations")
-}
-
 model Testimonial {
   id        String   @id @default(uuid())
   name      String   @db.VarChar(255)
