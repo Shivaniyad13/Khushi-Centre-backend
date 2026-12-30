@@ -1,8 +1,7 @@
+import "dotenv/config";
 import express, { type Express } from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 import path from "path";
-dotenv.config();
 
 import adminRoutes from "./routes/admin.js";
 import testimonialRoutes from "./routes/testimonials.js";
@@ -21,6 +20,9 @@ app.use(express.urlencoded({ extended: true }));
 app.use("/uploads", express.static(path.join(process.cwd(), "public", "uploads")));
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
 
+app.get("/", (_req, res) =>
+  res.json({ ok: true, service: "Khushi Centre Backend" })
+);
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
 app.use("/api/admin", adminRoutes);

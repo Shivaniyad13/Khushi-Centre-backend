@@ -1,23 +1,38 @@
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import path from "path";
-import fs from "fs";
+import { CloudinaryStorage } from "multer-storage-cloudinary";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { sendArticleAlert } from "../lib/mailer.js";
+import { cloudinary, extractCloudinaryPublicId } from "../lib/cloudinary.js";
 
 const router = Router();
-const uploadDir = path.join(process.cwd(), "public", "uploads", "articles");
-fs.mkdirSync(uploadDir, { recursive: true });
+
+const storage = new CloudinaryStorage({
+  cloudinary,
+  params: async (_req: Request, file: Express.Multer.File) => {
+    const ext = file.originalname.split(".").pop()?.toLowerCase() || "jpg";
+    const isPdf = file.mimetype === "application/pdf" || ext === "pdf";
+    const baseId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (isPdf) {
+      return {
+        folder: "khushi-centre/articles",
+        resource_type: "raw",
+        public_id: `${baseId}.pdf`,
+      };
+    }
+    return {
+      folder: "khushi-centre/articles",
+      resource_type: "image",
+      format: ext === "jpeg" ? "jpg" : ext,
+      public_id: baseId,
+    };
+  },
+});
 
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, uploadDir),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname);
-      cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
-    },
-  }),
+  storage,
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowedTypes = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "application/pdf"];
@@ -100,6 +115,15 @@ router.post(
     const imageFile = files?.image?.[0];
     const documentFile = files?.document?.[0];
 
+    const getFileUrl = (file?: Express.Multer.File): string | null => {
+      if (!file) return null;
+      return (
+        (file as unknown as { path?: string; secure_url?: string }).path ||
+        (file as unknown as { secure_url?: string }).secure_url ||
+        null
+      );
+    };
+
     const created = await prisma.article.create({
       data: {
         title: title.trim(),
@@ -109,8 +133,8 @@ router.post(
         category: category.trim(),
         excerpt: excerpt.trim(),
         content: content.trim(),
-        imageUrl: imageFile ? `/uploads/articles/${imageFile.filename}` : null,
-        documentUrl: documentFile ? `/uploads/articles/${documentFile.filename}` : null,
+        imageUrl: getFileUrl(imageFile),
+        documentUrl: getFileUrl(documentFile),
         status: "pending",
       },
     });
@@ -231,13 +255,18 @@ router.delete("/admin/:id", requireAuth, async (req: AuthRequest, res: Response)
       res.status(404).json({ error: "Article not found" });
       return;
     }
-    if (article.imageUrl?.startsWith("/uploads/articles/")) {
-      const filePath = path.join(process.cwd(), "public", article.imageUrl);
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    }
-    if (article.documentUrl?.startsWith("/uploads/articles/")) {
-      const filePath = path.join(process.cwd(), "public", article.documentUrl);
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    for (const url of [article.imageUrl, article.documentUrl]) {
+      if (!url) continue;
+      const asset = extractCloudinaryPublicId(url);
+      if (asset) {
+        try {
+          await cloudinary.uploader.destroy(asset.publicId, {
+            resource_type: asset.resourceType,
+          });
+        } catch (cloudErr) {
+          console.error("Cloudinary delete failed:", cloudErr);
+        }
+      }
     }
     await prisma.article.delete({ where: { id: article.id } });
     res.json({ success: true });

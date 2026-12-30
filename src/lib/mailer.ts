@@ -41,6 +41,10 @@ export async function sendPartnerAlert(partner: {
   const appUrl = process.env.CLIENT_URL || "http://localhost:3000";
   const apiUrl = process.env.API_URL || "http://localhost:5000";
 
+  const logoHref = partner.logoUrl.startsWith("http")
+    ? partner.logoUrl
+    : `${apiUrl}${partner.logoUrl}`;
+
   const html = `
     <h2>New Partnership Request</h2>
     <p><b>Name:</b> ${partner.name}</p>
@@ -48,7 +52,7 @@ export async function sendPartnerAlert(partner: {
     <p><b>Phone:</b> ${partner.phone || "-"}</p>
     <p><b>Website:</b> ${partner.website || "-"}</p>
     <p><b>Description:</b> ${partner.description || "-"}</p>
-    <p><b>Logo:</b> <a href="${apiUrl}${partner.logoUrl}">${apiUrl}${partner.logoUrl}</a></p>
+    <p><b>Logo:</b> <a href="${logoHref}">${logoHref}</a></p>
     <hr />
     <p>Login to admin panel to approve/reject:</p>
     <a href="${appUrl}/admin/partners">Open Admin Panel</a>

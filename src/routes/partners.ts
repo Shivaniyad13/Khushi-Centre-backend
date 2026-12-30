@@ -1,20 +1,23 @@
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import path from "path";
-import fs from "fs";
+import { CloudinaryStorage } from "multer-storage-cloudinary";
 import { prisma } from "../lib/prisma.js";
 import { sendPartnerAlert } from "../lib/mailer.js";
+import { cloudinary } from "../lib/cloudinary.js";
 
 const router = Router();
 
-const uploadDir = path.join(process.cwd(), "public", "uploads", "partners");
-fs.mkdirSync(uploadDir, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadDir),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
+const storage = new CloudinaryStorage({
+  cloudinary,
+  params: async (_req: Request, file: Express.Multer.File) => {
+    const ext = file.originalname.split(".").pop()?.toLowerCase() || "jpg";
+    return {
+      folder: "khushi-centre/partners",
+      resource_type: "image",
+      format: ext === "jpeg" ? "jpg" : ext,
+      public_id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    };
   },
 });
 
@@ -70,7 +73,14 @@ router.post("/", upload.single("logo"), async (req: Request, res: Response) => {
       return;
     }
 
-    const logoUrl = `/uploads/partners/${file.filename}`;
+    const logoUrl =
+      (file as unknown as { path?: string; secure_url?: string }).path ||
+      (file as unknown as { secure_url?: string }).secure_url ||
+      "";
+    if (!logoUrl) {
+      res.status(500).json({ error: "Logo upload failed — no URL returned" });
+      return;
+    }
 
     const created = await prisma.partner.create({
       data: {
