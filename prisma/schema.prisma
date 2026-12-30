@@ -33,9 +33,9 @@ model Contact {
   phone     String?  @db.VarChar(20)
   subject   String?  @db.VarChar(255)
   message   String
-  read      Boolean  @default(false)
   status    String?  @default("new") @db.VarChar(20)
   createdAt DateTime @default(now()) @map("created_at")
+  read      Boolean  @default(false)
 
   @@map("contacts")
 }
@@ -49,8 +49,6 @@ model Testimonial {
 
   @@map("testimonials")
 }
-
-
 
 model Partner {
   id          String   @id @default(uuid())
@@ -67,20 +65,20 @@ model Partner {
 }
 
 model Article {
-  id          String   @id @default(uuid())
-  title       String   @db.VarChar(255)
-  authorName  String   @map("author_name") @db.VarChar(255)
-  authorEmail String   @map("author_email") @db.VarChar(255)
-  phone       String?  @db.VarChar(20)
-  category    String   @db.VarChar(100)
+  id          String           @id @default(uuid())
+  title       String           @db.VarChar(255)
+  authorName  String           @map("author_name") @db.VarChar(255)
+  authorEmail String           @map("author_email") @db.VarChar(255)
+  phone       String?          @db.VarChar(20)
+  category    String           @db.VarChar(100)
   excerpt     String
   content     String
-  imageUrl    String?  @map("image_url")
-  documentUrl String?  @map("document_url")
-  status      String   @default("pending") @db.VarChar(20)
-  createdAt   DateTime @default(now()) @map("created_at")
-  likes       ArticleLike[]
+  imageUrl    String?          @map("image_url")
+  status      String           @default("pending") @db.VarChar(20)
+  createdAt   DateTime         @default(now()) @map("created_at")
+  documentUrl String?          @map("document_url")
   comments    ArticleComment[]
+  likes       ArticleLike[]
 
   @@map("articles")
 }
@@ -105,4 +103,20 @@ model ArticleComment {
   article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
 
   @@map("article_comments")
+}
+
+model donations {
+  id             String   @id
+  donor_name     String
+  email          String?
+  phone          String?
+  campaign       String?
+  amount         Float
+  message        String?
+  screenshot_url String?
+  status         String   @default("pending")
+  created_at     DateTime @default(now())
+  currency       String   @default("INR")
+  payment_id     String?
+  purpose        String?
 }
